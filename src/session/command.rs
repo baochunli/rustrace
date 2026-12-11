@@ -655,17 +655,19 @@ impl ProductionSession {
 
     /// Packaged fixtures followed by source-discovered Cargo integration tests.
     /// The session's packaged cases follow its assignment format:
-    /// complete `.in`/`.expected` pairs for formats 1 and 2, and every case
-    /// with a `.expected` for format 3.
+    /// format 1 has none, format 2 requires complete `.in`/`.expected` pairs,
+    /// and format 3 lists every case with a `.expected` file.
     pub fn list_test_cases(&self) -> Result<Vec<TestCase>> {
         let layout = self.test_case_layout();
-        let mut cases = match TestCaseDirectory::open(
+        let mut cases = match TestCaseDirectory::open_packaged(
             self.workspace.root(),
             layout,
             self.metadata.test_case_suite_hash,
         )
-        .and_then(|directory| directory.list_cases_for(layout))
-        {
+        .and_then(|directory| match directory {
+            Some(directory) => directory.list_cases_for(layout),
+            None => Ok(Vec::new()),
+        }) {
             Ok(cases) => cases,
             Err(error)
                 if error
@@ -684,7 +686,7 @@ impl ProductionSession {
     /// Cargo tests use the normal controlled Test route and libtest results;
     /// their evidence is recorded as command output, not a fixture comparison.
     ///
-    /// Formats 1 and 2 run `cargo run < NAME.in` in the workspace. Format 3
+    /// Format 2 runs `cargo run < NAME.in` in the workspace. Format 3
     /// rereads the case by name, ignoring what an earlier listing said about
     /// it: `NAME.args` becomes the program arguments, `NAME.in` (read into
     /// memory and hashed) its standard input, or stdin is closed without one.
@@ -724,11 +726,12 @@ impl ProductionSession {
             return Ok(());
         }
         let layout = self.test_case_layout();
-        let cases = TestCaseDirectory::open(
+        let cases = TestCaseDirectory::open_packaged(
             self.workspace.root(),
             layout,
             self.metadata.test_case_suite_hash,
-        )?;
+        )?
+        .ok_or("this assignment has no packaged test cases")?;
         let (launch, expected, warning) = match layout {
             TestCaseLayout::Paired => {
                 let input = cases.open_input(&case.input_path())?;

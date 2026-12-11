@@ -467,6 +467,18 @@ pub(crate) struct TestCaseDirectory {
 }
 
 impl TestCaseDirectory {
+    /// A format 1 assignment has no packaged suite. Its neighbor's files
+    /// may still be used for explicit console redirection.
+    pub(crate) fn open_packaged(
+        workspace_root: &Path,
+        layout: TestCaseLayout,
+        suite: Option<Hash>,
+    ) -> Result<Option<Self>> {
+        suite
+            .map(|hash| Self::open(workspace_root, layout, Some(hash)))
+            .transpose()
+    }
+
     /// Opens the session's case folder: the fixed `test-cases/` for formats
     /// 1 and 2, or the workspace's own `NAME.test-cases/` for format 3, whose
     /// marker must name this workspace and, when given, the session's suite.
