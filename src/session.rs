@@ -995,6 +995,17 @@ impl ProductionSession {
         Self::start_linked(root, manifest_bytes, None, None, None)
     }
 
+    #[cfg(test)]
+    pub(crate) fn start_with_suite_for_test(root: &Path, manifest_bytes: &[u8]) -> Result<Self> {
+        Self::start_linked(
+            root,
+            manifest_bytes,
+            None,
+            Some(Hash::from_bytes([1; 32])),
+            None,
+        )
+    }
+
     pub fn start_from_assignment(root: &Path, assignment: &ExtractedAssignment) -> Result<Self> {
         Self::start_linked(
             root,

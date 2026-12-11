@@ -170,14 +170,27 @@ impl TestCasePicker {
         self.details = None;
         let mut listed_cases = Vec::new();
         let mut fixture_error = None;
-        match TestCaseDirectory::open(workspace_root, layout, suite).and_then(|directory| {
-            let cases = directory.list_cases_for(layout)?;
-            let details = (layout == crate::console::TestCaseLayout::Extended).then(|| {
-                TestCasePickerDetails::read(&directory, &cases, workspace_root, packaged_fixtures)
-            });
-            Ok((cases, details))
-        }) {
-            Ok((cases, details)) => {
+        match TestCaseDirectory::open_packaged(workspace_root, layout, suite).and_then(
+            |directory| {
+                let Some(directory) = directory else {
+                    return Ok(None);
+                };
+                let cases = directory.list_cases_for(layout)?;
+                let details = (layout == crate::console::TestCaseLayout::Extended).then(|| {
+                    TestCasePickerDetails::read(
+                        &directory,
+                        &cases,
+                        workspace_root,
+                        packaged_fixtures,
+                    )
+                });
+                Ok(Some((cases, details)))
+            },
+        ) {
+            Ok(None) => {
+                self.notice = Some(Self::missing_notice(false).to_owned());
+            }
+            Ok(Some((cases, details))) => {
                 listed_cases = cases;
                 self.details = details;
                 self.notice = None;
@@ -226,7 +239,8 @@ impl TestCasePicker {
     /// a run, since a program can change the files it runs with. The case
     /// list and any queue are left alone.
     fn refresh_fixtures(&mut self, session: &crate::session::ProductionSession) {
-        let Some(details) = self.details.as_mut() else {
+        let (Some(details), Some(hash)) = (self.details.as_mut(), session.packaged_fixtures_hash())
+        else {
             return;
         };
         if let Ok(directory) = TestCaseDirectory::open(
@@ -237,7 +251,7 @@ impl TestCasePicker {
             details.fixtures = TestCasePickerDetails::read_fixtures(
                 &directory,
                 session.workspace().root(),
-                session.packaged_fixtures_hash(),
+                Some(hash),
             );
         }
     }
@@ -5150,6 +5164,39 @@ format = ["cargo", "fmt"]
     }
 
     #[test]
+    fn format_one_picker_ignores_shared_pairs_on_refresh_and_run_all() {
+        use crate::console::TestCaseLayout;
+
+        let parent =
+            std::env::temp_dir().join(format!("rustrace-picker-shared-{}", std::process::id()));
+        let workspace = parent.join("lab4.work");
+        let shared = parent.join("test-cases");
+        fs::create_dir_all(workspace.join("tests")).unwrap();
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("140.in"), b"board").unwrap();
+        fs::write(shared.join("140.expected"), b"move").unwrap();
+
+        let mut picker = TestCasePicker::default();
+        picker
+            .refresh(&workspace, TestCaseLayout::Paired, None, None)
+            .unwrap();
+        assert!(picker.cases.is_empty());
+
+        fs::write(workspace.join("tests/http.rs"), b"#[test] fn visits() {}").unwrap();
+        picker
+            .refresh(&workspace, TestCaseLayout::Paired, None, None)
+            .unwrap();
+        assert!(picker.notice.is_none());
+        picker.select(picker.cases.len());
+        assert_eq!(
+            picker.begin_selected().unwrap().name(),
+            "cargo:http::visits"
+        );
+        assert!(picker.queue.is_empty());
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
     fn cargo_picker_retains_results_and_survives_missing_or_invalid_fixture_folder() {
         use crate::console::TestCaseLayout;
         let parent =
@@ -5198,9 +5245,18 @@ format = ["cargo", "fmt"]
             Some("Packaged test cases are unavailable")
         );
         std::fs::write(parent.join("test-cases"), b"not a directory").unwrap();
+        picker
+            .refresh(&root, TestCaseLayout::Paired, None, None)
+            .unwrap();
+        assert!(picker.notice.is_none());
         assert!(
             picker
-                .refresh(&root, TestCaseLayout::Paired, None, None)
+                .refresh(
+                    &root,
+                    TestCaseLayout::Paired,
+                    Some(rustrace_model::Hash::from_bytes([1; 32])),
+                    None
+                )
                 .is_err()
         );
         assert_eq!(picker.cases.len(), 1);
@@ -5832,7 +5888,7 @@ format = ["cargo", "fmt"]
         fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
         fs::write(parent.join("test-cases/sample.in"), b"input\n").unwrap();
         fs::write(parent.join("test-cases/sample.expected"), b"output\n").unwrap();
-        let manifest = br#"format_version = 1
+        let manifest = br#"format_version = 2
 course_id = "course"
 assignment_id = "prelaunch"
 assignment_version = "v1"
@@ -5847,11 +5903,9 @@ run = ["cargo", "run"]
 clippy = ["cargo", "clippy"]
 format = ["cargo", "fmt"]
 "#;
-        let mut session = ProductionSession::start(&root, manifest).unwrap();
+        let mut session = ProductionSession::start_with_suite_for_test(&root, manifest).unwrap();
         let mut picker = TestCasePicker::default();
-        picker
-            .refresh(&root, crate::console::TestCaseLayout::Paired, None, None)
-            .unwrap();
+        picker.refresh_for(&session);
         let case = picker.begin_selected().unwrap();
         fs::remove_file(parent.join("test-cases/sample.in")).unwrap();
 
@@ -5896,7 +5950,7 @@ format = ["cargo", "fmt"]
         fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
         fs::write(parent.join("test-cases/sample.in"), b"input\n").unwrap();
         fs::write(parent.join("test-cases/sample.expected"), b"output\n").unwrap();
-        let manifest = br#"format_version = 1
+        let manifest = br#"format_version = 2
 course_id = "course"
 assignment_id = "stale-warning"
 assignment_version = "v1"
@@ -5911,11 +5965,9 @@ run = ["cargo", "run"]
 clippy = ["cargo", "clippy"]
 format = ["cargo", "fmt"]
 "#;
-        let mut session = ProductionSession::start(&root, manifest).unwrap();
+        let mut session = ProductionSession::start_with_suite_for_test(&root, manifest).unwrap();
         let mut picker = TestCasePicker::default();
-        picker
-            .refresh(&root, crate::console::TestCaseLayout::Paired, None, None)
-            .unwrap();
+        picker.refresh_for(&session);
         let case = picker.begin_selected().unwrap();
         let mut status: StatusMessage =
             crate::console::fixtures_changed_warning("lab2.test-cases/files", true)

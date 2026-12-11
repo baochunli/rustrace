@@ -941,17 +941,20 @@ to the workspace view.
 F4 or the Test cases menu entry opens a modal test-case picker. From Rustrace
 0.2.0, it lists discovered Cargo integration tests alongside packaged cases;
 see [Cargo integration tests in the picker](#cargo-integration-tests-in-the-picker).
-For packaged cases in a version 1 or 2 assignment, it lists complete
-`.in`/`.expected` paired cases; for a version 3 assignment, it lists every case that has a `NAME.expected`, including
+Version 1 assignments have no packaged cases. F4 lists only Cargo integration
+tests discovered in the current workspace, even if another assignment has
+placed a `test-cases/` folder beside it. You can still use that folder for
+explicit file redirection in the console.
+
+For a version 2 assignment, F4 lists complete `.in`/`.expected` pairs, and
+for a version 3 assignment, it lists every case that has a `NAME.expected`, including
 cases without `NAME.in`. Cases appear in bytewise name order, and the list ends
 with a `Run all` row. Each case shows `—`, `PASS`, `FAIL line N`, or `ERROR` for
 its last result in this session. Up and Down select with wrapping; mouse hover
 or a single click also selects. Enter or a double-click runs the selection, R
-refreshes the list from the test-case folder, and Esc closes the picker. A
-version 1 assignment with no sibling directory says that no packaged test cases
-are available; missing packaged data for a version 2 or 3 assignment is
-reported as unavailable. A version 3 picker also shows what the selected case
-runs with, as [described below](#version-3-cases-in-the-picker).
+refreshes the list, and Esc closes the picker. The picker reports missing
+packaged data for a version 2 or 3 assignment. A version 3 picker also shows
+what the selected case runs with, as [described below](#version-3-cases-in-the-picker).
 
 The picker closes before a run starts and reopens after the run or queue
 finishes. The output pane shows the controlled command and then one test-case

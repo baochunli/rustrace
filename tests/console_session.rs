@@ -8,6 +8,7 @@ use rustrace_model::{
     CaptureCompleteness, CommandCaptureMode, CommandOutcome, ConsoleStdinRoute, ConsoleStdoutRoute,
     ControlledAction, Event, OutputStream, TestCaseComparisonError, TestCaseComparisonOutcome,
 };
+use rustrace_workspace::assignment_package::{ExtractionLimits, extract_assignment_package};
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
@@ -275,14 +276,59 @@ fn console_fixture(name: &str) -> (PathBuf, PathBuf) {
     (parent, root)
 }
 
+fn start_paired_case_session(root: &Path) -> ProductionSession {
+    let parent = root.parent().unwrap();
+    let manifest = std::str::from_utf8(MANIFEST)
+        .unwrap()
+        .replace("format_version = 1", "format_version = 2")
+        .replace("\"Cargo.lock\"", "\"Cargo.lock\", \"Cargo.toml\"");
+    fs::write(parent.join("assignment.toml"), manifest).unwrap();
+    let starter = parent.join("starter");
+    fs::create_dir(&starter).unwrap();
+    let cargo_toml = b"[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n[workspace]\n";
+    fs::write(root.join("Cargo.toml"), cargo_toml).unwrap();
+    for name in ["Cargo.toml", "Cargo.lock", "main.rs"] {
+        fs::copy(root.join(name), starter.join(name)).unwrap();
+    }
+    let archive = Command::new("tar")
+        .current_dir(parent)
+        .env("COPYFILE_DISABLE", "1")
+        .args([
+            "--format=ustar",
+            "-b",
+            "1",
+            "-cf",
+            "-",
+            "assignment.toml",
+            "starter",
+            "test-cases/input.in",
+            "test-cases/input.expected",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        archive.status.success(),
+        "{}",
+        String::from_utf8_lossy(&archive.stderr)
+    );
+    let assignment = extract_assignment_package(
+        archive.stdout.as_slice(),
+        &parent.join("extracted"),
+        ExtractionLimits::default(),
+    )
+    .unwrap();
+    ProductionSession::start_from_assignment(root, &assignment).unwrap()
+}
+
 #[test]
 fn production_test_case_session_child() {
     let Some(root) = std::env::var_os("RUSTRACE_CONSOLE_FIXTURE") else {
         return;
     };
     let root = fs::canonicalize(PathBuf::from(root)).unwrap();
-    let cases_root = root.parent().unwrap().join("test-cases");
-    let mut session = ProductionSession::start(&root, MANIFEST).unwrap();
+    let parent = root.parent().unwrap();
+    let cases_root = parent.join("test-cases");
+    let mut session = start_paired_case_session(&root);
     let id = session.session_id().clone();
     let case = session
         .list_test_cases()
@@ -290,6 +336,21 @@ fn production_test_case_session_child() {
         .into_iter()
         .find(|case| case.name() == "input")
         .unwrap();
+
+    // Even a valid case discovered by a neighboring session cannot start an
+    // implicit fixture run in a workspace that has no packaged suite.
+    let other_root = parent.join("http.work");
+    fs::create_dir(&other_root).unwrap();
+    fs::write(other_root.join("main.rs"), b"A").unwrap();
+    let mut http = ProductionSession::start(&other_root, MANIFEST).unwrap();
+    assert!(http.list_test_cases().unwrap().is_empty());
+    let error = http.start_test_case(case.clone()).unwrap_err();
+    assert!(
+        error.to_string().contains("no packaged test cases"),
+        "{error}"
+    );
+    assert!(!http.command_active());
+    http.quit().unwrap();
 
     session.start_test_case(case.clone()).unwrap();
     assert!(!session.console_accepts_stdin());

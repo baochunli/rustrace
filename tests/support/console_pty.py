@@ -195,7 +195,7 @@ for target in [bin_dir / "rustup"] + [
     target.write_bytes(tool_bytes)
     target.chmod(0o755)
 
-manifest = b'''format_version = 1
+manifest = b'''format_version = 2
 course_id = "course"
 assignment_id = "console-pty"
 assignment_version = "v1"
@@ -213,15 +213,30 @@ format = ["cargo", "fmt"]
 initial_source = b"A"
 initial_lock = b"console fixture lock"
 package = root / "assignment.rta"
+cases = root / "test-cases"
+case_one_input = b"case one input\n"
+case_one_expected = b"case one expected\n"
+case_two_input = b"case two input\n"
+case_two_expected = b"case two expected\n"
+if challenge == "maximum-test-cases":
+    packaged_cases = [
+        (f"case-{i:03d}", f"input {i}\n".encode(), f"expected {i}\n".encode())
+        for i in range(256)
+    ]
+else:
+    packaged_cases = [("case-one", case_one_input, case_one_expected)]
 with tarfile.open(package, "w", format=tarfile.USTAR_FORMAT) as archive:
-    for name, content in [
+    entries = [
         ("assignment.toml", manifest),
         ("starter/Cargo.toml", b'[package]\nname = "fixture"\nversion = "0.1.0"\n[workspace]\n'),
         ("starter/main.rs", initial_source),
         ("starter/Cargo.lock", initial_lock),
         ("starter/src/lib.rs", b"pub fn helper() {}\n"),
         ("starter/src/util/existing.rs", b"pub fn existing() {}\n"),
-    ]:
+    ]
+    for case, source, expected in packaged_cases:
+        entries.extend([(f"test-cases/{case}.in", source), (f"test-cases/{case}.expected", expected)])
+    for name, content in entries:
         info = tarfile.TarInfo(name)
         info.size = len(content)
         info.mode = 0o600
@@ -231,20 +246,6 @@ while data.endswith(bytes(512)):
     data = data[:-512]
 package.write_bytes(data + bytes(1024))
 
-cases = root / "test-cases"
-cases.mkdir()
-case_one_input = b"case one input\n"
-case_one_expected = b"case one expected\n"
-if challenge == "maximum-test-cases":
-    for index in range(256):
-        name = f"case-{index:03d}"
-        (cases / f"{name}.in").write_bytes(f"input {index}\n".encode())
-        (cases / f"{name}.expected").write_bytes(f"expected {index}\n".encode())
-else:
-    (cases / "case-one.in").write_bytes(case_one_input)
-    (cases / "case-one.expected").write_bytes(case_one_expected)
-case_two_input = b"case two input\n"
-case_two_expected = b"case two expected\n"
 work = root / "assignment.work"
 if challenge == "rolling-output":
     (root / "rolling-output-challenge").write_bytes(b"1")

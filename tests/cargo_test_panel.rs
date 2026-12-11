@@ -48,6 +48,10 @@ fn cargo_panel_runs_exact_tests_and_verifies_evidence() {
     fs::write(workspace.join("src/main.rs"), "fn main() {}\n").unwrap();
     let source = b"#[test] fn pass() {}\n#[test] fn pass_longer() { panic!(\"must not run\"); }\nmod nested { #[test] fn fails() { panic!(\"failure output\"); } }\n#[test] #[ignore] fn ignored() {}\n#[cfg(any())] #[test] fn disabled() {}\n";
     fs::write(workspace.join("tests/public_cli.rs"), source).unwrap();
+    // A format 2 assignment can deploy its suite beside this format 1 workspace.
+    fs::create_dir(root.join("test-cases")).unwrap();
+    fs::write(root.join("test-cases/140.in"), b"previous assignment").unwrap();
+    fs::write(root.join("test-cases/140.expected"), b"expected response").unwrap();
     let mut session = ProductionSession::start(&workspace, MANIFEST).unwrap();
     let cases = session.list_test_cases().unwrap();
     assert_eq!(cases.len(), 5);
